@@ -1,6 +1,9 @@
 import type { HmpCoreAccount, HmpCoreCharacter, HmpCoreGroup, HmpCorePrincipal } from "../types";
 import type { HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type { Database, IdentityResult, Repository, Scope } from "./internal";
+import sharedReadModule = require("./shared-read");
+
+const { createSharedReadSender } = sharedReadModule;
 
 interface AccountRow {
     id: number | string;
@@ -78,12 +81,16 @@ function createRepository(database: Database): Repository {
     function groupReader(scope: Scope): (ownerId: number) => Promise<HmpCoreGroup[]> {
         const table = scope === "account" ? "hmp_account_groups" : "hmp_character_groups";
         const column = scope === "account" ? "account_id" : "character_id";
+        const sendSharedRead = createSharedReadSender();
         let open: GroupRead | null = null;
 
         async function read(owners: Set<number>): Promise<Map<number, GroupRow[]>> {
             await new Promise<void>((resolve) => { setImmediate(resolve); });
             if (open?.owners === owners) open = null;
-            const rows = await database.query<GroupRow[]>(`SELECT ${column} AS owner_id, group_key, grade, metadata_json FROM ${table} WHERE ${column} IN (?)`, [[...owners]]);
+            const rows = await sendSharedRead(async () => database.query<GroupRow[]>(
+                `SELECT ${column} AS owner_id, group_key, grade, metadata_json FROM ${table} WHERE ${column} IN (?)`,
+                [[...owners]],
+            ));
             const byOwner = new Map<number, GroupRow[]>();
             for (const row of rows) {
                 const owner = Number(row.owner_id);
