@@ -357,6 +357,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   `hmp-interact` shows after an option is picked, kept both until it ended: the player could neither move
   nor press Escape, while on a slower connection the same progress left them free. The progress now lets
   go of both as it starts; a cancellable one still takes over the dialog's focus.
+- `hmp-ui` no longer hides a notification that arrives as the one before it leaves. The page reports when
+  its last toast has gone, and a toast sent while that report was on its way was drawn into a hidden view
+  and never seen. The report now names the newest toast the page had, as it already did for the contest
+  strip, and one that is out of date leaves the view up.
 
 ## [0.13.0] - 2026-12-04
 

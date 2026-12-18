@@ -426,6 +426,34 @@ test("client notifications remain unfocused and hide after the page reports idle
     assert.strictEqual(hidden, 1);
 });
 
+test("client keeps a toast on screen when the page's idle for the previous one arrives after it", () => {
+    const handlers = new Map<string, (payload?: unknown) => unknown>();
+    const page: Array<{ name: string; payload: unknown }> = [];
+    let shown = false;
+    let hidden = 0;
+    const web = {
+        createView: () => 3, destroyView: () => true,
+        showView: () => { shown = true; return true; }, hideView: () => { shown = false; hidden++; return true; }, focusView: () => true,
+        emit: (_view: number, name: string, payload?: unknown) => { page.push({ name, payload }); return true; },
+        on: (_view: number, name: string, listener: (payload?: unknown) => unknown) => handlers.set(name, listener),
+    };
+    const ui = createUiClient({ web, events: { emitServer: () => true } });
+    ui.notify("First");
+    handlers.get("ready")?.();
+    assert.strictEqual((page.at(-1)?.payload as { version?: number }).version, 1);
+    // The page's last toast left and its idle is on the way when the next toast is sent.
+    ui.notify("Second");
+    assert.strictEqual((page.at(-1)?.payload as { version?: number }).version, 2);
+    handlers.get("idle")?.(JSON.stringify({ contest: 0, toast: 1 }));
+    assert.deepStrictEqual({ shown, hidden, visible: ui.status().notificationsVisible }, { shown: true, hidden: 0, visible: true });
+    handlers.get("idle")?.(JSON.stringify({ contest: 0, toast: 2 }));
+    assert.deepStrictEqual({ shown, hidden, visible: ui.status().notificationsVisible }, { shown: false, hidden: 1, visible: false });
+    // A replaced page that names no toast is taken at its word, as before.
+    ui.notify("Third");
+    handlers.get("idle")?.();
+    assert.deepStrictEqual({ shown, hidden }, { shown: false, hidden: 2 });
+});
+
 test("contest strips are normalized, server-sent and closed with null", () => {
     const { normalizeContest } = normalizeModule;
     assert.deepStrictEqual(normalizeContest({ left: " Poppy ", right: "Natsai", value: 3, key: "E", hint: "Press to push" }), {
