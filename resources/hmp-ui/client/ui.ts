@@ -260,8 +260,10 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         cancelTransition();
         active = queue.shift() || null;
         if (!active) return;
-        web.showView(view);
         const shouldFocus = active.type !== "progress" || (active.payload as HmpUiProgress).canCancel === true;
+        // A progress the player cannot cancel leaves them their controls, even when it follows a dialog that had them.
+        if (!shouldFocus) releaseFocus();
+        web.showView(view);
         if (shouldFocus && !focused) {
             controlLease = options.input?.controls.acquire({ resource: "hmp-ui", id: "dialog" }) || null;
             web.focusView(view);
