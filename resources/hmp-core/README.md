@@ -138,6 +138,11 @@ rather than turning everyone away.
 
 All mutating APIs return promises. See `types.d.ts` for the full contract.
 
+Group reads (`has`, `effective`, `listAccount` and `listCharacter`) asked for in the same turn of the event
+loop share one query per table, so check several groups, or several players, with `Promise.all` instead of one
+after another. Nothing is cached: every check reads what the database holds after it was asked, and if the
+shared query fails, every check that waits for it rejects.
+
 Character records deliberately contain only identity and slot lifecycle fields. Appearance, location,
 inventory and other systems should own their own versioned tables keyed by `character.id`.
 `hmp-characters` provides the multicharacter UI and appearance handoff using this API.

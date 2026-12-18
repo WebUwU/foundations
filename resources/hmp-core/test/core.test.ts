@@ -645,6 +645,147 @@ test("repository refuses to transfer an existing identity", async () => {
     assert.strictEqual(calls.length, 0);
 });
 
+// The two group tables behind the real repository. A query sees what is stored when it is sent; `hold` keeps its answer
+// back until released, and `fail` makes it fail.
+function groupDatabase() {
+    const stored: Record<Scope, Map<number, Map<string, number>>> = { account: new Map(), character: new Map() };
+    const sent: Array<{ scope: Scope; owners: number[]; release: () => void }> = [];
+    const state = { hold: false, fail: null as null | "reject" | "throw" };
+    const give = (scope: Scope, ownerId: number, key: string, grade = 0) => {
+        stored[scope].set(ownerId, (stored[scope].get(ownerId) || new Map<string, number>()).set(key, grade));
+    };
+    const database = {
+        query(sql: string, values: Array<number | number[]>) {
+            if (state.fail === "throw") throw new Error("hmp-mysql is stopped");
+            if (state.fail === "reject") return Promise.reject(new Error("connection lost"));
+            const scope: Scope = sql.includes("hmp_account_groups") ? "account" : "character";
+            const owners = values.flat();
+            // MySQL keeps no order between owners, and hmp-mysql returns BIGINT columns as strings.
+            const rows = [...owners].reverse().flatMap((owner) => [...(stored[scope].get(owner) || [])]
+                .map(([key, grade]) => ({ owner_id: String(owner), group_key: key, grade: String(grade), metadata_json: "{\"by\":\"test\"}" })));
+            return new Promise((resolve) => {
+                sent.push({ scope, owners, release: () => resolve(rows) });
+                if (!state.hold) resolve(rows);
+            });
+        },
+        async update(sql: string, [ownerId, key]: [number, string]) {
+            return stored[sql.includes("hmp_account_groups") ? "account" : "character"].get(ownerId)?.delete(key) ? 1 : 0;
+        },
+    } as unknown as Database;
+    return { repository: createRepository(database), sent, state, give };
+}
+
+test("shares one query between group reads asked for together", async () => {
+    const { repository, sent, give } = groupDatabase();
+    give("account", 1, "admin", 2);
+    give("account", 2, "staff", 1);
+    give("character", 1, "house:ravenclaw");
+    const [first, again, second, none, character] = await Promise.all([
+        repository.listAccountGroups(1),
+        repository.listAccountGroups(1),
+        repository.listAccountGroups(2),
+        repository.listAccountGroups(3),
+        repository.listCharacterGroups(1),
+    ]);
+
+    assert.deepStrictEqual(sent.map(({ scope, owners }) => ({ scope, owners })), [{ scope: "account", owners: [1, 2, 3] }, { scope: "character", owners: [1] }]);
+    assert.deepStrictEqual(first, [{ scope: "account", key: "admin", grade: 2, metadata: { by: "test" } }]);
+    assert.deepStrictEqual(second, [{ scope: "account", key: "staff", grade: 1, metadata: { by: "test" } }]);
+    assert.deepStrictEqual(none, []);
+    assert.deepStrictEqual(character, [{ scope: "character", key: "house:ravenclaw", grade: 0, metadata: { by: "test" } }]);
+
+    first[0].metadata.by = "a caller";
+    first.length = 0;
+    assert.deepStrictEqual(again, [{ scope: "account", key: "admin", grade: 2, metadata: { by: "test" } }], "callers share one result object");
+});
+
+test("shares a group read between calls whose microtasks run in between", async () => {
+    // The framework drains hmp-core's microtasks after every call another resource makes into it.
+    const { repository, sent, give } = groupDatabase();
+    give("account", 1, "admin");
+    const reads = [];
+    for (let call = 0; call < 3; call += 1) {
+        reads.push(repository.listAccountGroups(1));
+        await new Promise<void>((resolve) => process.nextTick(resolve));
+    }
+    assert.deepStrictEqual((await Promise.all(reads)).map((list) => list.length), [1, 1, 1]);
+    assert.strictEqual(sent.length, 1);
+});
+
+test("splits a group read for many owners", async () => {
+    const { repository, sent, give } = groupDatabase();
+    const owners = Array.from({ length: 250 }, (_, index) => index + 1);
+    for (const owner of owners) give("character", owner, `job:${owner}`);
+    const groups = await Promise.all([...owners, ...owners].map((owner) => repository.listCharacterGroups(owner)));
+    assert.deepStrictEqual(groups.map((list) => list.map((group) => group.key)), [...owners, ...owners].map((owner) => [`job:${owner}`]));
+    assert.ok(sent.every((query) => query.owners.length <= 100), "a query reads more than 100 owners");
+    assert.ok(sent.length <= 6, `${sent.length} queries for 500 reads`);
+});
+
+test("a group read never reuses an answer from before a removal", async () => {
+    const { repository, sent, state, give } = groupDatabase();
+    give("character", 1, "staff");
+    state.hold = true;
+    const before = repository.listCharacterGroups(1);
+    await until(() => sent.length === 1, "the first read");
+    assert.strictEqual(await repository.removeGroup("character", 1, "staff"), true);
+    const after = repository.listCharacterGroups(1);
+    await until(() => sent.length === 2, "a read of its own after the removal");
+    sent[1].release();
+    assert.deepStrictEqual(await after, []);
+    sent[0].release();
+    assert.strictEqual((await before).length, 1);
+
+    state.hold = false;
+    give("character", 1, "staff");
+    assert.strictEqual((await repository.listCharacterGroups(1)).length, 1, "an old answer was kept");
+});
+
+test("a failed group read fails every caller and the next one reads again", async () => {
+    const { repository, state, give } = groupDatabase();
+    give("account", 1, "admin");
+    for (const fail of ["reject", "throw"] as const) {
+        state.fail = fail;
+        const outcomes = await Promise.allSettled([repository.listAccountGroups(1), repository.listAccountGroups(1), repository.listAccountGroups(2)]);
+        assert.deepStrictEqual(outcomes.map((outcome) => outcome.status), ["rejected", "rejected", "rejected"], fail);
+        state.fail = null;
+        assert.strictEqual((await repository.listAccountGroups(1)).length, 1, `${fail}: the next read`);
+    }
+});
+
+test("a reused player ID and a character switch get only their own groups", async () => {
+    const { core, repository } = setup();
+    const groups = groupDatabase();
+    repository.listAccountGroups = groups.repository.listAccountGroups;
+    repository.listCharacterGroups = groups.repository.listCharacterGroups;
+    await core.start();
+    const staff = player(7, "Staff", { steamId: "100" });
+    const staffSession = await core.connect(staff);
+    assert.ok(staffSession);
+    groups.give("account", staffSession.account.id, "admin");
+
+    groups.state.hold = true;
+    const asked = core.groups.has(staff, "admin");
+    await until(() => groups.sent.length === 1, "the read for the first player");
+    await core.disconnect(staff);
+    const visitor = player(7, "Visitor", { steamId: "200" });
+    await core.connect(visitor);
+    const visitorAsked = core.groups.has(visitor, "admin");
+    await until(() => groups.sent.length === 2, "the read for the second player");
+    groups.state.hold = false;
+    for (const query of groups.sent) query.release();
+    assert.strictEqual(await asked, true);
+    assert.strictEqual(await visitorAsked, false);
+
+    const prefect = await core.characters.create(visitor, { name: "Prefect" });
+    const student = await core.characters.create(visitor, { name: "Student" });
+    groups.give("character", prefect.id, "prefect");
+    await core.characters.select(visitor, prefect.id);
+    assert.deepStrictEqual(await Promise.all([core.groups.has(visitor, "prefect"), core.groups.has(visitor, "admin")]), [true, false]);
+    await core.characters.select(visitor, student.id);
+    assert.deepStrictEqual(await Promise.all([core.groups.has(visitor, "prefect"), core.groups.has(visitor, "admin")]), [false, false]);
+});
+
 function joining(ticket: string, ids: Partial<HogwartsMpPendingConnection> = {}) {
     const rejected: string[] = [];
     const connection: HogwartsMpPendingConnection = {
