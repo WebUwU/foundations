@@ -711,8 +711,9 @@ test("a character whose saved inventory never loaded is not saved over with the 
     harness.failReplace(null);
     harness.failWait(new Error("revision timed out"));
     await assert.rejects(bridge.attach(player, { id: 11 }), /revision timed out/);
+    inventory.rows = [{ ...potion, count: 2 }];
     assert.strictEqual(await bridge.onChanged(player), true);
-    assert.deepStrictEqual(saved, [{ characterId: 11, rows: [potion] }]);
+    assert.deepStrictEqual(saved, [{ characterId: 11, rows: [{ ...potion, count: 2 }] }]);
     assert.strictEqual(warnings.length, 2);
 });
 
@@ -746,6 +747,122 @@ test("a burst of native reports writes the newest rows once behind the write in 
     assert.deepStrictEqual(await Promise.all([first, second, third, fourth]), [true, true, true, true]);
     await bridge.flush();
     assert.strictEqual(writes.length, 2);
+});
+
+test("a save of the rows the database already holds writes nothing", async () => {
+    const { bridge, inventory, player, saved, release } = changedReportHarness();
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    release([potion(3)]);
+    await bridge.attach(player, { id: 9 });
+    assert.strictEqual(await bridge.save(player, { id: 9 }), true);
+    assert.strictEqual(await bridge.onUpdated(player, inventory.rows), true);
+    assert.deepStrictEqual(saved, [], "the rows just loaded are not written back");
+
+    inventory.rows = [potion(2)];
+    await bridge.save(player, { id: 9 });
+    await bridge.save(player, { id: 9 });
+    assert.deepStrictEqual(saved, [{ characterId: 9, rows: [potion(2)] }], "a change is written once");
+    inventory.rows = [potion(3)];
+    await bridge.onChanged(player);
+    assert.deepStrictEqual(saved, [{ characterId: 9, rows: [potion(2)] }, { characterId: 9, rows: [potion(3)] }], "rows the database no longer holds are written, though it held them once");
+});
+
+test("a native write that failed is made again for the same rows", async () => {
+    let fail = true;
+    const writes: number[] = [];
+    const { bridge, inventory, player, release } = changedReportHarness({
+        saveNative: async (_characterId, rows) => {
+            if (fail) throw new Error("database unavailable");
+            writes.push(rows[0].count);
+            return rows;
+        },
+    });
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    release([potion(3)]);
+    await bridge.attach(player, { id: 9 });
+    inventory.rows = [potion(2)];
+    await assert.rejects(bridge.save(player, { id: 9 }), /database unavailable/);
+    fail = false;
+    await bridge.save(player, { id: 9 });
+    await bridge.save(player, { id: 9 });
+    assert.deepStrictEqual(writes, [2]);
+});
+
+test("a write that failed may still have landed, so the rows before it are written again", async () => {
+    let stored: HmpNativeInventoryRow[] = [];
+    let fail = false;
+    const { bridge, inventory, player, release } = changedReportHarness({
+        saveNative: async (_characterId, rows) => {
+            stored = clone(rows);
+            if (fail) throw new Error("connection lost after commit");
+            return rows;
+        },
+    });
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    release([potion(3)]);
+    await bridge.attach(player, { id: 9 });
+    inventory.rows = [potion(2)];
+    fail = true;
+    await assert.rejects(bridge.save(player, { id: 9 }), /connection lost/);
+    fail = false;
+    inventory.rows = [potion(3)];
+    await bridge.save(player, { id: 9 });
+    assert.deepStrictEqual(stored, [potion(3)]);
+});
+
+test("a character loaded again before its last write lands has its rows written behind that write", async () => {
+    const gates: Array<() => void> = [];
+    const writes: number[] = [];
+    const { bridge, inventory, player, setLoad } = changedReportHarness({
+        saveNative: (_characterId, rows) => new Promise((resolve) => gates.push(() => { writes.push(rows[0].count); resolve(rows); })),
+    });
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    setLoad(async () => [potion(3)]);
+    await bridge.attach(player, { id: 9 });
+    inventory.rows = [potion(2)];
+    const unloading = bridge.save(player, { id: 9 });
+    bridge.detach(player);
+    // The load reads the database before the unload's write reaches it.
+    await bridge.attach(player, { id: 9 });
+    const saving = bridge.save(player, { id: 9 });
+    await new Promise((resolve) => setImmediate(resolve));
+    gates.shift()!();
+    await unloading;
+    await new Promise((resolve) => setImmediate(resolve));
+    gates.shift()!();
+    await saving;
+    assert.deepStrictEqual(writes, [2, 3], "the rows now in play end up in the database");
+});
+
+test("nothing is kept for a character that unloaded, though its last write lands after", async () => {
+    const gates: Array<() => void> = [];
+    const writes: number[] = [];
+    const { bridge, inventory, player, release } = changedReportHarness({
+        saveNative: (_characterId, rows) => new Promise((resolve) => gates.push(() => { writes.push(rows[0].count); resolve(rows); })),
+    });
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    release([potion(3)]);
+    await bridge.attach(player, { id: 9 });
+    bridge.detach(player);
+    const unchanged = bridge.save(player, { id: 9 });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(gates.length, 1, "what was loaded is forgotten with the character");
+    gates.shift()!();
+    await unchanged;
+
+    await bridge.attach(player, { id: 9 });
+    inventory.rows = [potion(2)];
+    const unloading = bridge.save(player, { id: 9 });
+    bridge.detach(player);
+    await new Promise((resolve) => setImmediate(resolve));
+    gates.shift()!();
+    await unloading;
+    const later = bridge.save(player, { id: 9 });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(gates.length, 1, "a detached character's rows are written, not compared with what it had");
+    gates.shift()!();
+    await later;
+    assert.deepStrictEqual(writes, [3, 2, 2]);
 });
 
 test("inventory UI opens through the public service without relying on flattened methods", async () => {
