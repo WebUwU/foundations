@@ -164,6 +164,22 @@ test("custom items stack by name and metadata and expose icon-ready rows", async
     assert.strictEqual(await inventory.count(player, "sealed_letter", { metadata: { seal: "blue" } }), 1);
 });
 
+test("reading a character's inventory writes nothing once its container exists", async () => {
+    const { inventory, registry, repository, player } = setup();
+    registry.register({ name: "sealed_letter", label: "Sealed Letter", maxStack: 2, weight: 1, resource: "test" });
+    const ensureContainer = repository.ensureContainer.bind(repository);
+    let created = 0;
+    repository.ensureContainer = async (spec) => { created++; return ensureContainer(spec); };
+    assert.deepStrictEqual((await inventory.get(player)).custom, []);
+    assert.strictEqual(created, 1, "a container that does not exist yet is still created");
+    await inventory.add(player, "sealed_letter", 1);
+    assert.strictEqual(await inventory.count(player, "sealed_letter"), 1);
+    assert.strictEqual(await inventory.has(player, "sealed_letter", 2), false);
+    assert.deepStrictEqual((await inventory.get(player)).custom.map((row) => row.name), ["sealed_letter"]);
+    await inventory.remove(player, "sealed_letter", 1);
+    assert.strictEqual(created, 1);
+});
+
 test("capacity failures are atomic", async () => {
     const { inventory, registry, player } = setup();
     registry.register({ name: "stone", label: "Heavy Stone", maxStack: 10, weight: 3, resource: "test" });
