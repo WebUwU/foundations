@@ -97,6 +97,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-emotes` keeps the figure standing when a player picks Place in the menu. Closing the menu for the
+  placement made the server close it again, and that second close hid the figure being placed.
 - The example `hmp-admin` config gives grade 1 staff no-clip, as the built-in default and the README do;
   a server that copied the example never had it. The `hmp-banking` README registers a currency of its own
   instead of `galleons`, which `hmp-banking` owns and refuses, and the `hmp-audio` README no longer lists
