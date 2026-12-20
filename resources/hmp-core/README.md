@@ -145,7 +145,8 @@ after another. Nothing is cached: every check reads what the database holds afte
 A shared query that fails for a temporary reason, such as a lost connection, is sent again up to four times
 within about a second, and one without an answer is sent once more after two seconds. If it still fails, every
 check that waits for it rejects. Errors that stay, such as a missing table, reject at once, and group writes are
-never sent again.
+never sent again. Core checks the database error's string `code` even when another resource passes
+a plain object or an error from a different JavaScript realm. A message alone cannot trigger a retry.
 
 Character records deliberately contain only identity and slot lifecycle fields. Appearance, location,
 inventory and other systems should own their own versioned tables keyed by `character.id`.

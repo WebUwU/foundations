@@ -12,7 +12,10 @@ const TEMPORARY_ERRORS = new Set([
     "ER_QUERY_INTERRUPTED",
 ]);
 
-const isTemporary = (error: unknown): boolean => error instanceof Error && "code" in error && TEMPORARY_ERRORS.has(String(error.code));
+function isTemporary(error: unknown): boolean {
+    return typeof error === "object" && error !== null && "code" in error
+        && typeof error.code === "string" && TEMPORARY_ERRORS.has(error.code);
+}
 
 /**
  * Sends a read that many callers wait for, so that one lost connection does not fail or hang all of them. Only for

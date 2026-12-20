@@ -1,5 +1,6 @@
 import assert = require("node:assert");
 import { test, type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
 import coreModule = require("../server/core");
 import repositoryModule = require("../server/repository");
 import schemaModule = require("../server/schema");
@@ -649,9 +650,9 @@ test("repository refuses to transfer an existing identity", async () => {
 // back until released, and `fail` makes it fail. `errors` fail the next queries, one each.
 function groupDatabase() {
     const stored: Record<Scope, Map<number, Map<string, number>>> = { account: new Map(), character: new Map() };
-    const sent: Array<{ scope: Scope; owners: number[]; release: () => void; lose: (error: Error) => void }> = [];
+    const sent: Array<{ scope: Scope; owners: number[]; release: () => void; lose: (error: unknown) => void }> = [];
     const writes: string[] = [];
-    const errors: Error[] = [];
+    const errors: unknown[] = [];
     const state = { hold: false, fail: null as null | "reject" | "throw" };
     const give = (scope: Scope, ownerId: number, key: string, grade = 0) => {
         stored[scope].set(ownerId, (stored[scope].get(ownerId) || new Map<string, number>()).set(key, grade));
@@ -667,15 +668,13 @@ function groupDatabase() {
                 .map(([key, grade]) => ({ owner_id: String(owner), group_key: key, grade: String(grade), metadata_json: "{\"by\":\"test\"}" })));
             return new Promise((resolve, reject) => {
                 sent.push({ scope, owners, release: () => resolve(rows), lose: reject });
-                const error = errors.shift();
-                if (error) reject(error);
+                if (errors.length) reject(errors.shift());
                 else if (!state.hold) resolve(rows);
             });
         },
         async update(sql: string, [ownerId, key]: [number, string]) {
             writes.push(sql);
-            const error = errors.shift();
-            if (error) throw error;
+            if (errors.length) throw errors.shift();
             return stored[sql.includes("hmp_account_groups") ? "account" : "character"].get(ownerId)?.delete(key) ? 1 : 0;
         },
     } as unknown as Database;
@@ -781,6 +780,43 @@ test("sends a shared group read again once for all its callers when a connection
         await pass(context, 10);
         assert.strictEqual(sent.length, 2, `${code}: one query and one retry for 200 callers`);
         assert.ok((await reads).every((groups) => groups.length === 1), code);
+    }
+});
+
+test("retries a shared group read for plain and cross-realm connection errors", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors, give } = groupDatabase();
+    const foreign: unknown = runInNewContext('Object.assign(new Error("reset"), { code: "ECONNRESET" })');
+    assert.ok(!(foreign instanceof Error));
+    give("account", 1, "staff");
+    for (const error of [{ code: "ECONNRESET", message: "reset" }, foreign]) {
+        sent.length = 0;
+        errors.push(error);
+        const reads = Promise.allSettled([repository.listAccountGroups(1), repository.listAccountGroups(1)]);
+        await pass(context, 10);
+        assert.strictEqual(sent.length, 2, "one retry for both callers");
+        for (const result of await reads) {
+            assert.ok(result.status === "fulfilled");
+            assert.strictEqual(result.value[0].key, "staff");
+        }
+    }
+});
+
+test("rejects permanent or unrecognized group read errors unchanged without retrying", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors } = groupDatabase();
+    for (const error of [
+        null, undefined, "ECONNRESET", { message: "ECONNRESET" },
+        { code: ["ECONNRESET"] }, { code: "ER_ACCESS_DENIED_ERROR" },
+    ]) {
+        sent.length = 0;
+        errors.push(error);
+        const read = Promise.allSettled([repository.listCharacterGroups(1)]);
+        await pass(context, 10);
+        const [result] = await read;
+        assert.ok(result.status === "rejected");
+        assert.strictEqual(result.reason, error);
+        assert.strictEqual(sent.length, 1);
     }
 });
 
