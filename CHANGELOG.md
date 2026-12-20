@@ -97,6 +97,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- The `hmp-admin` player list shows every connected player in pages of 30 instead of stopping at the first 32,
+  and a staff warning now appears on the warned player's screen; it was recorded but never shown.
 - The example `hmp-admin` config gives grade 1 staff no-clip, as the built-in default and the README do;
   a server that copied the example never had it. The `hmp-banking` README registers a currency of its own
   instead of `galleons`, which `hmp-banking` owns and refuses, and the `hmp-audio` README no longer lists
