@@ -28,6 +28,7 @@ function setup(host: "1.10" | "1.11" = "1.11") {
         messages: [],
         emit(event, payload) { this.messages.push({ event, payload }); },
     });
+    let characterId = 12;
     const first = player(7);
     const second = player(8);
     const groups = new Set(["student"]);
@@ -46,7 +47,7 @@ function setup(host: "1.10" | "1.11" = "1.11") {
     let failedCreates = 0;
     const service = createInteractService<TestPlayer>({
         core: {
-            characters: { active: () => ({ id: 12, name: "Poppy" }) },
+            characters: { active: () => ({ id: characterId, name: "Poppy" }) },
             groups: { has: async (_candidate: TestPlayer | number, key: string) => groups.has(key) },
         } as never,
         inventory: {
@@ -92,9 +93,33 @@ function setup(host: "1.10" | "1.11" = "1.11") {
         choose(value: string | null) { menuChoice = value; },
         completeProgress(value: boolean) { progressResult = value; },
         advance(milliseconds: number) { clock += milliseconds; },
+        switchCharacter() { characterId++; },
         failNextWorldCreate() { failedCreates = 1; },
     };
 }
+
+test("discards a late permission result after disconnect, movement or character switch", async () => {
+    for (const change of ["disconnect", "move", "switch"]) {
+        const state = setup();
+        let calls = 0;
+        let used = false;
+        let finish!: (ok: boolean) => void;
+        state.service.register({
+            id: "counter", label: "Trade", resource: "test", position: { x: 0, y: 0, z: 0 },
+            requirements: { allow: async () => ++calls === 1 || new Promise<boolean>((resolve) => { finish = resolve; }) },
+            handler() { used = true; },
+        });
+        const pending = state.service.trigger(state.first, "counter");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (change === "disconnect") state.service.disconnect(state.first);
+        if (change === "move") state.first.position.x = 2000;
+        if (change === "switch") state.switchCharacter();
+        finish(true);
+        assert.equal(await pending, false, change);
+        assert.equal(used, false);
+        assert.equal(state.service.status().activePlayers, 0);
+    }
+});
 
 test("normalizes bounded interaction definitions and rejects ambiguous options", () => {
     const normalized = normalizeInteraction({
@@ -123,7 +148,7 @@ test("normalizes bounded interaction definitions and rejects ambiguous options",
     }), /duplicated/);
 });
 
-test("registers owned zones, publishes optional props and cleans up safely", () => {
+test("registers owned zones, publishes optional props and cleans up safely", async () => {
     const state = setup();
     const dispose = state.service.register({
         id: "wardrobe",
@@ -135,6 +160,7 @@ test("registers owned zones, publishes optional props and cleans up safely", () 
     });
     assert.strictEqual(state.service.status().interactions, 1);
     assert.strictEqual(state.created[0].key, "hmp-interact:wardrobe");
+    await nextTurn();
     assert.ok(state.first.messages.some((message) => message.event === "hmp-interact:snapshot"));
     assert.throws(() => state.service.register({
         id: "wardrobe", resource: "other", label: "Hijack", position: { x: 0, y: 0, z: 0 }, handler() {},
@@ -477,7 +503,7 @@ test("client arbitrates one prompt, sends only its selected id and tears down", 
     assert.strictEqual(cleared, true);
 });
 
-test("the outline command is off unless configured, and outlines reach only the player who asked", () => {
+test("the outline command is off unless configured, and outlines reach only the player who asked", async () => {
     const Hmp = (file: Record<string, unknown>) => ({
         config: {
             load: <T>(_path: string | string[], options?: { defaults?: Partial<T> }) => ({ ...options?.defaults, ...file }) as T,
@@ -504,6 +530,7 @@ test("the outline command is off unless configured, and outlines reach only the 
 
     const state = setup();
     state.service.register({ id: "counter", resource: "hmp-shops", label: "Shop", position: { x: 0, y: 0, z: 0 }, radius: 300, promptDistance: 120, handler() {} });
+    await nextTurn();
     const last = (player: TestPlayer) => JSON.parse(String(player.messages.filter((message) => message.event === "hmp-interact:snapshot").at(-1)?.payload));
     assert.strictEqual(last(state.first).outlines, undefined);
     assert.strictEqual(last(state.first).interactions[0].radius, undefined, "radius stays on the server by default");
@@ -511,6 +538,7 @@ test("the outline command is off unless configured, and outlines reach only the 
     assert.strictEqual(last(state.first).outlines, true);
     assert.deepStrictEqual([last(state.first).interactions[0].radius, last(state.first).interactions[0].promptDistance], [300, 120]);
     state.service.register({ id: "counter.2", resource: "hmp-shops", label: "Shop", position: { x: 0, y: 0, z: 0 }, handler() {} });
+    await nextTurn();
     assert.strictEqual(last(state.first).interactions.length, 2);
     assert.ok(last(state.first).interactions.every((zone: { radius?: number }) => zone.radius !== undefined), "a broadcast keeps the outlines on");
     assert.strictEqual(last(state.second).outlines, undefined, "another player's snapshot is unchanged");
@@ -763,6 +791,7 @@ test("moving interactions stay inert when configured off or on a host that canno
         state.live.set("npc:42", { position: { x: 0, y: 0, z: 0 } });
         state.service.register({ id: "cart", resource: "test", label: "Browse", entity: { kind: "npc", id: 42 }, handler: state.handler });
         state.service.register({ id: "stall", resource: "test", label: "Stall", position: { x: 0, y: 0, z: 0 }, handler: state.handler });
+        await nextTurn();
         assert.deepStrictEqual(state.snapshot(state.first).interactions.map((entry) => entry.id), ["stall"]);
         assert.strictEqual(state.ticks(), 0);
         assert.strictEqual(state.service.scanEntities(), 0);
@@ -1366,4 +1395,50 @@ test("passes a registered prompt font from the definition to the host's prompt",
     client.scan();
     assert.deepStrictEqual(prompts.at(-1), ["F", definition.label, 0, 0, 100, "Cyrillic"]);
     client.stop();
+});
+
+function nextTurn(): Promise<void> {
+    return new Promise((resolve) => setImmediate(resolve));
+}
+
+test("publishes only the final static zones with one location read per player", async () => {
+    const { service, first, second } = setup();
+    let reads = 0;
+    const location = first.location!.bind(first);
+    first.location = () => { reads++; return location(); };
+    const zone = { resource: "test", label: "Shop", position: { x: 0, y: 0, z: 0 }, handler() {} };
+    const remove = service.register({ ...zone, id: "removed" });
+    service.register({ ...zone, id: "one" });
+    service.register({ ...zone, id: "two" });
+    remove();
+    assert.equal(service.list().length, 2);
+    assert.equal(first.messages.length, 0);
+    service.sync(second);
+    assert.equal(second.messages.length, 1, "an explicit sync stays immediate");
+    await nextTurn();
+    assert.equal(first.messages.length, 1);
+    assert.equal(reads, 1);
+    const snapshot = JSON.parse(String(first.messages[0].payload));
+    assert.deepEqual(snapshot.interactions.map((entry: { id: string }) => entry.id), ["one", "two"]);
+    assert.equal(snapshot.revision, 4);
+    service.unregisterResource("test");
+    await nextTurn();
+    assert.equal(first.messages.length, 2);
+    assert.deepEqual(JSON.parse(String(first.messages[1].payload)).interactions, []);
+    service.register({ ...zone, id: "late" });
+    service.stop();
+    await nextTurn();
+    assert.equal(first.messages.length, 2, "stopping cancels queued sends");
+});
+
+test("a seat flushes pending zones before a replacement can hide its removal", async () => {
+    const { service, first } = setup();
+    const zone = { resource: "test", label: "Bench", position: { x: 0, y: 0, z: 0 }, handler() {} };
+    service.register({ ...zone, id: "counter" });
+    const remove = service.register({ ...zone, id: "bench", seat: { position: zone.position } });
+    assert.equal(first.messages.length, 1);
+    remove();
+    assert.equal(first.messages.length, 2);
+    await nextTurn();
+    assert.equal(first.messages.length, 2);
 });

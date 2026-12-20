@@ -12,6 +12,11 @@ import type { InteractCharacter, InteractCharacters, InteractDependencies, Inter
 const { clean, normalizeInteraction, publicZone } = normalizeModule;
 const { DEFAULT_MESSAGES, fillMessage, normalizeMessages } = messagesModule;
 
+interface InteractionFlow {
+    handlerSince: number | null;
+    characterId: number | undefined;
+}
+
 interface GateResult {
     ok: boolean;
     reason: string;
@@ -62,7 +67,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     const startedAt = now();
     const entityPrompts = dependencies.entityPrompts !== false && Boolean(dependencies.entities);
     const interactions = new Map<string, HmpInteractionDefinition<P>>();
-    const activePlayers = new Map<number, { handlerSince: number | null }>();
+    const activePlayers = new Map<number, InteractionFlow>();
     const lockedInteractions = new Set<string>();
     const cooldowns = new Map<string, number>();
     const lastTriggers = new Map<number, number>();
@@ -99,8 +104,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         catch (_) { return null; }
     }
 
-    function matchesContext(player: P, definition: HmpInteractionDefinition<P>): boolean {
-        const location = locationContext(player);
+    function matchesContext(definition: HmpInteractionDefinition<P>, location: ReturnType<typeof locationContext>): boolean {
         if (location === null) return false;
         if (!definition.areaId && !definition.regionId) return true;
         if (!location) return false;
@@ -152,6 +156,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     function snapshot(player: P) {
         const virtualWorld = Number(player.virtualWorld || 0);
         const outlines = outlined.has(player.id);
+        const location = locationContext(player);
         return {
             revision,
             ...(outlines ? { outlines } : {}),
@@ -159,7 +164,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             ...(messages.standUp === DEFAULT_MESSAGES.standUp ? {} : { standUp: messages.standUp }),
             interactions: [...interactions.values()]
                 .filter((definition) => definition.virtualWorld === undefined || definition.virtualWorld === virtualWorld)
-                .filter((definition) => followable(definition) && canRide(player, definition) && matchesContext(player, definition))
+                .filter((definition) => followable(definition) && canRide(player, definition) && matchesContext(definition, location))
                 .filter((definition) => !(definition.entity?.kind === "player" && definition.entity.id === Number(player.id)))
                 .map((definition) => outlines ? { ...publicZone(definition), radius: definition.radius } : publicZone(definition)),
         };
@@ -180,8 +185,26 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         return next;
     }
 
+    // Registration is synchronous. Send only the final static registry from a burst of changes.
+    // Seats and moving prompts need the snapshot before their seat and proximity messages.
+    let pendingBroadcast: ReturnType<typeof setImmediate> | undefined;
     function broadcast(): void {
-        for (const player of dependencies.players()) emit(player, "hmp-interact:snapshot", snapshot(player));
+        if (pendingBroadcast) clearImmediate(pendingBroadcast);
+        pendingBroadcast = undefined;
+        if (stopped) return;
+        for (const player of dependencies.players()) {
+            try { emit(player, "hmp-interact:snapshot", snapshot(player)); }
+            catch (error) { logger.warn("[hmp-interact] could not build snapshot", error); }
+        }
+    }
+
+    function registryChanged(definition: HmpInteractionDefinition<P>, previous?: HmpInteractionDefinition<P>): void {
+        if (definition.seat || definition.entity || previous?.seat || previous?.entity) return broadcast();
+        if (!pendingBroadcast) pendingBroadcast = setImmediate(() => {
+            pendingBroadcast = undefined;
+            try { broadcast(); }
+            catch (error) { logger.error("[hmp-interact] registry broadcast failed", error); }
+        });
     }
 
     function owns(definition: HmpInteractionDefinition<P> | undefined): boolean {
@@ -263,7 +286,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         interactions.set(definition.id, definition);
         revision++;
         scheduleEntities();
-        broadcast();
+        registryChanged(definition, existing);
         let registered = true;
         return () => {
             if (!registered || interactions.get(definition.id) !== definition) return false;
@@ -285,7 +308,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         scheduleEntities();
         for (const key of [...cooldowns.keys()]) if (key.includes(`:${id}:`)) cooldowns.delete(key);
         revision++;
-        broadcast();
+        registryChanged(definition);
         return true;
     }
 
@@ -327,7 +350,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     function inRange(player: P, definition: HmpInteractionDefinition<P>): number | null {
         if (!player.position || ![player.position.x, player.position.y, player.position.z].every((value) => Number.isFinite(Number(value)))) return null;
         if (definition.virtualWorld !== undefined && Number(player.virtualWorld || 0) !== definition.virtualWorld) return null;
-        if (!canRide(player, definition) || !matchesContext(player, definition)) return null;
+        if (!canRide(player, definition) || !matchesContext(definition, locationContext(player))) return null;
         // A moving interaction is measured from where its entity is on the server now, never from the client.
         const anchor = anchorOf(player, definition);
         if (!anchor) return null;
@@ -489,17 +512,27 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         return false;
     }
 
-    async function execute(player: P, definition: HmpInteractionDefinition<P>, option: HmpInteractionOption<P> | null, flow: { handlerSince: number | null }): Promise<boolean> {
+    // A gate may finish after a disconnect, character change or replacement of the zone.
+    function currentFlow(player: P, definition: HmpInteractionDefinition<P>, flow: InteractionFlow): boolean {
+        return !stopped && activePlayers.get(Number(player.id)) === flow && interactions.get(definition.id) === definition
+            && core.characters.active(player)?.id === flow.characterId;
+    }
+
+    async function execute(player: P, definition: HmpInteractionDefinition<P>, option: HmpInteractionOption<P> | null, flow: InteractionFlow): Promise<boolean> {
         const owner = playerId(player);
-        if (stopped || interactions.get(definition.id) !== definition) return false;
+        if (!currentFlow(player, definition, flow)) return false;
         const measured = inRange(player, definition);
         if (measured === null) return false;
         const context = contextFor(player, definition, option);
         context.distance = measured;
         const topGate = await gate(definition.requirements, context);
+        if (!currentFlow(player, definition, flow)) return false;
         if (!topGate.ok) { ui.notify(player, { description: topGate.reason, tone: "warning" }); return false; }
-        const optionGate = await gate(option?.requirements, context);
-        if (!optionGate.ok) { ui.notify(player, { description: optionGate.reason, tone: "warning" }); return false; }
+        if (option?.requirements) {
+            const optionGate = await gate(option.requirements, context);
+            if (!currentFlow(player, definition, flow)) return false;
+            if (!optionGate.ok) { ui.notify(player, { description: optionGate.reason, tone: "warning" }); return false; }
+        }
         const key = cooldownKey(owner, definition, option);
         const remaining = (cooldowns.get(key) || 0) - now();
         if (remaining > 0) {
@@ -521,13 +554,14 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
                     canCancel: progress.canCancel,
                     cancelLabel: progress.cancelLabel,
                 });
-                if (!completed || stopped || interactions.get(definition.id) !== definition || inRange(player, definition) === null) return false;
+                if (!completed || !currentFlow(player, definition, flow) || inRange(player, definition) === null) return false;
                 const repeatedTopGate = await gate(definition.requirements, contextFor(player, definition, option));
+                if (!currentFlow(player, definition, flow)) return false;
                 const repeatedOptionGate = await gate(option?.requirements, contextFor(player, definition, option));
-                if (!repeatedTopGate.ok || !repeatedOptionGate.ok) return false;
+                if (!repeatedTopGate.ok || !repeatedOptionGate.ok || !currentFlow(player, definition, flow)) return false;
             }
             const handler = option?.handler || definition.handler;
-            if ((!handler && !definition.seat) || stopped || interactions.get(definition.id) !== definition) return false;
+            if ((!handler && !definition.seat) || inRange(player, definition) === null) return false;
             flow.handlerSince = now();
             if (handler) await handler(contextFor(player, definition, option));
             if (definition.seat && !sit(player, definition)) return false;
@@ -559,14 +593,16 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             ui.notify(player, { description: messages.unavailable, tone: "warning" });
             return false;
         }
-        const flow = { handlerSince: null as number | null };
+        const initial = contextFor(player, definition, null);
+        const flow: InteractionFlow = { handlerSince: null, characterId: initial.character?.id };
         activePlayers.set(owner, flow);
         try {
-            const initial = contextFor(player, definition, null);
             const initialGate = await gate(definition.requirements, initial);
+            if (!currentFlow(player, definition, flow)) return false;
             if (!initialGate.ok) { ui.notify(player, { description: initialGate.reason, tone: "warning" }); return false; }
             if (!definition.options?.length) return await execute(player, definition, null, flow);
             const evaluated = await Promise.all(definition.options.map(async (option) => ({ option, gate: await gate(option.requirements, contextFor(player, definition, option)) })));
+            if (!currentFlow(player, definition, flow)) return false;
             const selectedId = await ui.context(player, {
                 title: definition.label,
                 description: definition.description,
@@ -604,7 +640,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             const virtualWorld = Number(player.virtualWorld || 0);
             for (const definition of followed) {
                 if (definition.virtualWorld !== undefined && definition.virtualWorld !== virtualWorld) continue;
-                if (!player.position || !canRide(player, definition) || !matchesContext(player, definition)) continue;
+                if (!player.position || !canRide(player, definition) || !matchesContext(definition, locationContext(player))) continue;
                 const anchor = anchorOf(player, definition);
                 if (!anchor) continue;
                 const measured = distance(player.position, anchor);
@@ -651,6 +687,8 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     function stop(): number {
         if (stopped) return 0;
         stopped = true;
+        if (pendingBroadcast) clearImmediate(pendingBroadcast);
+        pendingBroadcast = undefined;
         scheduleEntities();
         const count = interactions.size;
         for (const definition of interactions.values()) {
