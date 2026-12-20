@@ -164,11 +164,11 @@ async function run(): Promise<void> {
     const player = { id: 7, nickname: "Test", emitted: [] as Array<{ name: string; payload: unknown }>, emit(name: string, payload?: unknown) { this.emitted.push({ name, payload }); } };
     const metadata = new Map<string, unknown>();
     let sessionReady = true;
-    let sessionId = "first";
+    let session: { sessionId?: string; connectedAt?: string } | null | undefined = { sessionId: "first", connectedAt: "same" };
     let activeId = 42;
     let effectiveCalls = 0;
     const core = {
-        sessions: { isReady: () => sessionReady, get: () => sessionReady ? { sessionId } : null },
+        sessions: { isReady: () => sessionReady, get: () => sessionReady ? session && { ...session } : null },
         characters: { active: () => ({ id: activeId, accountId: 1, slot: 1, name: "Test", status: "active", createdAt: "", updatedAt: "", deletedAt: null }) },
         groups: { effective: async () => { effectiveCalls++; return [{ scope: "character", key: "staff", grade: 2, metadata: {} }]; } },
         metadata: {
@@ -217,8 +217,28 @@ async function run(): Promise<void> {
     assert.equal(player.emitted.length, before + 1, "an older result cannot restore a revoked grant");
 
     const reconnect = service.policy.sync(player);
-    sessionId = "second";
+    session = { sessionId: "second", connectedAt: "same" };
     assert.equal(await reconnect, null, "another session cannot inherit the pending sync");
+    for (const missing of [null, undefined]) {
+        const sent = player.emitted.length;
+        const pending = service.policy.sync(player);
+        session = missing;
+        assert.equal(await pending, null);
+        assert.equal(player.emitted.length, sent);
+
+        session = { sessionId: "second" };
+        core.metadata.getCharacter = async () => { session = missing; return []; };
+        await assert.rejects(service.grants.grant(player, "New"), /character changed/i);
+        assert.deepEqual(metadata.get(METADATA_KEY), []);
+        core.metadata.getCharacter = read;
+        session = { sessionId: "second" };
+    }
+    session = { connectedAt: "older" };
+    assert.ok(await service.policy.sync(player));
+    const legacy = service.policy.sync(player);
+    session = { connectedAt: "newer" };
+    assert.equal(await legacy, null);
+    session = { sessionId: "second" };
     const switched = service.policy.sync(player);
     activeId++;
     assert.equal(await switched, null);
@@ -468,6 +488,9 @@ async function run(): Promise<void> {
     core.groups.effective = async () => { activeId++; return [{ scope: "character", key: "thief", grade: 1, metadata: {} }]; };
     assert.equal(await pickService.unlockRequested(player, request("Vault")), false, "do not authorise a different character");
     activeId = 42;
+    core.groups.effective = async () => { session = undefined; return [{ scope: "character", key: "thief", grade: 1, metadata: {} }]; };
+    assert.equal(await pickService.unlockRequested(player, request("Vault")), false, "a missing session cannot unlock the door");
+    session = { sessionId: "second" };
     core.groups.effective = effective;
     // A lock only the player's policy holds reports no selector, and nothing answers a lock this resource does not hold.
     assert.strictEqual(await pickService.unlockRequested(player, request("")), false);

@@ -142,12 +142,13 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
     // A player id can survive both a character switch and a reconnect while a read is pending.
     function ownerCheck(player: P) {
         const session = core.sessions.get(player);
+        const key = session?.sessionId ?? session?.connectedAt;
         const id = activeCharacter(player)?.id;
         return () => {
-            if (stopped || !session) return false;
+            if (stopped || !key) return false;
             const current = core.sessions.get(player);
-            return current !== null && (current.sessionId ?? current.connectedAt) === (session.sessionId ?? session.connectedAt)
-                && activeCharacter(player)?.id === id;
+            if (!current) return false;
+            return (current.sessionId ?? current.connectedAt) === key && activeCharacter(player)?.id === id;
         };
     }
 
