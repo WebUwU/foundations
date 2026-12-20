@@ -97,6 +97,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-webhooks` waits at most 60 seconds on a rate limit, the same cap as its own backoff. A long
+  `Retry-After` held the destination's whole queue for as long as it said.
 - The example `hmp-admin` config gives grade 1 staff no-clip, as the built-in default and the README do;
   a server that copied the example never had it. The `hmp-banking` README registers a currency of its own
   instead of `galleons`, which `hmp-banking` owns and refuses, and the `hmp-audio` README no longer lists

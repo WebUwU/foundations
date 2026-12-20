@@ -94,6 +94,16 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(delays, [250]);
     assert.strictEqual(retrying.status().destinations[0].delivered, 1);
 
+    const capped: number[] = [];
+    let limited = 0;
+    const patient = createWebhookService({
+        config: serviceConfig(), logger, providers: [provider], sleep: async (milliseconds) => { capped.push(milliseconds); },
+        fetch: (async () => ++limited === 1 ? new Response(null, { status: 429, headers: { "retry-after": "3600" } }) : new Response(null, { status: 204 })) as typeof fetch,
+    });
+    assert.strictEqual(patient.send("discord", { content: "rate limited for an hour" }), true);
+    await patient.idle();
+    assert.deepStrictEqual(capped, [60000], "a long Retry-After waits no longer than the backoff cap");
+
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
     const deliveredTitles: string[] = [];

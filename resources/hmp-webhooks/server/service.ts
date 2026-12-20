@@ -108,7 +108,7 @@ function createWebhookService(options: ServiceOptions): WebhookService {
                 const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
                 if (retryable && attempt < destination.maxAttempts) {
                     const providerDelay = response.status === 429 ? await provider.retryAfter(response) : null;
-                    await sleep(providerDelay ?? backoff(destination, attempt));
+                    await sleep(providerDelay === null ? backoff(destination, attempt) : Math.min(60000, providerDelay));
                     continue;
                 }
                 return { ok: false, status: response.status, error: `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}` };
