@@ -97,6 +97,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-gauntlet` no longer ends a run that is still forming when its fighters die in the lobby, and a
+  fighter who died there no longer starts the run counted as down.
 - The example `hmp-admin` config gives grade 1 staff no-clip, as the built-in default and the README do;
   a server that copied the example never had it. The `hmp-banking` README registers a currency of its own
   instead of `galleons`, which `hmp-banking` owns and refuses, and the `hmp-audio` README no longer lists
