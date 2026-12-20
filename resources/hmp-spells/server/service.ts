@@ -215,13 +215,25 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     // Each player's policy as last resolved, for the session and character it was resolved in. A cast report reads it
     // here instead of from the database; a sync, which follows every group, grant, rule, provider and definition
     // change, resolves it again.
-    const resolved = new Map<number, { session: unknown; characterId: number | null; at: number; value: ReturnType<typeof lookup> }>();
+    const resolved = new Map<number, { sessionKey: string; characterId: number | null; at: number; value: ReturnType<typeof lookup> }>();
+
+    function sessionKey(player: P): string | null {
+        const session = core.sessions.get(player);
+        if (!session) return null;
+        const key = ("sessionId" in session ? session.sessionId : undefined) ?? session.connectedAt;
+        return typeof key === "string" && key.length > 0 ? key : null;
+    }
 
     function resolve(player: P): ReturnType<typeof lookup> {
         const value = lookup(player);
         const id = Number(player?.id);
         if (!Number.isSafeInteger(id)) return value;
-        const entry = { session: core.sessions.get(player), characterId: activeCharacter(player)?.id ?? null, at: now(), value };
+        const key = sessionKey(player);
+        if (!key) {
+            resolved.delete(id);
+            return value;
+        }
+        const entry = { sessionKey: key, characterId: activeCharacter(player)?.id ?? null, at: now(), value };
         resolved.set(id, entry);
         value.catch(() => { if (resolved.get(id) === entry) resolved.delete(id); });
         return value;
@@ -229,7 +241,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
 
     function currentPolicy(player: P): ReturnType<typeof lookup> {
         const kept = resolved.get(Number(player?.id));
-        if (kept && now() - kept.at < POLICY_TTL_MS && kept.session === core.sessions.get(player)
+        if (kept && now() - kept.at < POLICY_TTL_MS && kept.sessionKey === sessionKey(player)
             && kept.characterId === (activeCharacter(player)?.id ?? null)) return kept.value;
         return resolve(player);
     }

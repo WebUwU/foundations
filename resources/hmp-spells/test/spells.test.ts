@@ -177,9 +177,9 @@ async function run(): Promise<void> {
     let hasActiveCharacter = true;
     let sessionReady = true;
     let effectiveCalls = 0;
-    const session = { playerId: 7 };
+    const session = { playerId: 7, sessionId: "test" };
     const core = {
-        sessions: { isReady: () => sessionReady, get: () => sessionReady ? session : null },
+        sessions: { isReady: () => sessionReady, get: () => sessionReady ? { ...session } : null },
         characters: { active: () => hasActiveCharacter ? ({ id: activeCharacterId, accountId: 1, slot: 1, name: "Test", status: "active", createdAt: "", updatedAt: "", deletedAt: null }) : null },
         groups: { effective: async () => { effectiveCalls++; return [{ scope: "character", key: "job:auror", grade: 2, metadata: {} }]; } },
         metadata: {
@@ -948,7 +948,8 @@ async function castPolicy(): Promise<void> {
     let reads = 0;
     let failReads = false;
     let characterId: number | null = 7;
-    let session: object | null = { playerId: 3 };
+    let session: { playerId: number; sessionId?: string; connectedAt?: string } | null | undefined =
+        { playerId: 3, sessionId: "first", connectedAt: "same" };
     let groups = [{ scope: "character", key: "job:auror", grade: 0, metadata: {} }];
     // Reads held open by a test, answered in the order it chooses.
     const held: Array<{ groups: typeof groups; release: () => void; fail: () => void }> = [];
@@ -956,8 +957,8 @@ async function castPolicy(): Promise<void> {
     const metadata = new Map<string, unknown>();
     const caster = { id: 3, nickname: "Caster", emit() {} };
     const core = {
-        sessions: { isReady: () => session !== null, get: () => session },
-        characters: { active: () => session === null || characterId === null ? null : { id: characterId, accountId: 1, slot: 1, name: "Caster", status: "active", createdAt: "", updatedAt: "", deletedAt: null } },
+        sessions: { isReady: () => !!session, get: () => session && { ...session } },
+        characters: { active: () => !session || characterId === null ? null : { id: characterId, accountId: 1, slot: 1, name: "Caster", status: "active", createdAt: "", updatedAt: "", deletedAt: null } },
         groups: {
             effective: async () => {
                 reads++;
@@ -981,11 +982,11 @@ async function castPolicy(): Promise<void> {
     const unlocked = async () => (await service.currentPolicy(caster)).policy.unlockSpells;
     const auror = (grade: number) => { groups = [{ scope: "character", key: "job:auror", grade, metadata: {} }]; };
 
-    assert.deepStrictEqual(await unlocked(), []);
+    assert.notStrictEqual(core.sessions.get(), core.sessions.get());
+    assert.deepStrictEqual(await Promise.all([unlocked(), unlocked(), unlocked()]), [[], [], []]);
+    assert.strictEqual(reads, 1, "simultaneous misses share a read across session copies");
     for (let cast = 0; cast < 5; cast++) await unlocked();
     assert.strictEqual(reads, 1, "casts after the first read nothing from the database");
-    await Promise.all([unlocked(), unlocked(), unlocked()]);
-    assert.strictEqual(reads, 1, "casts in the same moment share one read");
 
     // Group changes: hmp-spells syncs the players a change is about, and the sync's read is what the next cast uses.
     auror(2);
@@ -1037,14 +1038,31 @@ async function castPolicy(): Promise<void> {
     characterId = 7;
     assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "switching back reads the first character again");
     auror(0);
-    session = { playerId: 3 };
+    session = { playerId: 3, sessionId: "second", connectedAt: "same" };
     assert.deepStrictEqual(await unlocked(), [], "a new session on the same player id and character never inherits the old one's policy");
     characterId = null;
     await unlocked();
-    session = null;
-    await assert.rejects(() => service.currentPolicy(caster), /session/, "a session that ended takes its policy with it, character or not");
-    session = { playerId: 3 };
+    for (const missing of [null, undefined]) {
+        session = missing;
+        await assert.rejects(() => service.currentPolicy(caster), /session/);
+    }
     characterId = 7;
+    session = { playerId: 3, connectedAt: "legacy-first" };
+    auror(2);
+    const beforeLegacy = reads;
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"]);
+    await unlocked();
+    assert.strictEqual(reads, beforeLegacy + 1, "an older Core can reuse a copied session by connectedAt");
+    auror(0);
+    session = { playerId: 3, connectedAt: "legacy-second" };
+    assert.deepStrictEqual(await unlocked(), [], "a changed connectedAt invalidates a legacy session");
+
+    session = { playerId: 3 };
+    auror(2);
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"]);
+    auror(0);
+    assert.deepStrictEqual(await unlocked(), [], "a session without a key cannot reuse a policy");
+    session = { playerId: 3, sessionId: "third" };
 
     // Expiry: a change made around Foundations, straight in the database, shows once the kept policy is 30 s old.
     await unlocked();

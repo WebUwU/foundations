@@ -20,9 +20,9 @@ const chat = [];
 const metadata = new Map();
 let activeCharacter = null;
 const player = { id: 1, nickname: "Smoke", emit(name, payload) { serverReplies.push({ name, payload }); }, sendChat(message) { chat.push(message); } };
-const coreSession = { playerId: 1 };
+const coreSession = { playerId: 1, sessionId: "test" };
 const core = {
-    sessions: { isReady: () => true, get: () => coreSession },
+    sessions: { isReady: () => true, get: () => ({ ...coreSession }) },
     characters: { active: () => activeCharacter },
     groups: { effective: async () => [], has: async () => true },
     metadata: {
@@ -423,7 +423,7 @@ async function groupChangeContract() {
 async function policyCacheContract() {
     let reads = 0;
     let groups = [];
-    let session = { playerId: 5 };
+    let session = { playerId: 5, sessionId: "first", connectedAt: "same" };
     const character = { id: 50 };
     const stored = new Map();
     const handlers = new Map();
@@ -432,8 +432,8 @@ async function policyCacheContract() {
     const exported = new Map();
     const caster = { id: 5, nickname: "Caster", emit: (name, payload) => replies.push({ name, payload }) };
     const cacheCore = {
-        sessions: { isReady: () => !!session, get: () => session, all: () => session ? [{ player: caster, playerId: 5, account: { id: 500 }, character }] : [] },
-        characters: { active: () => session ? character : null },
+        sessions: { isReady: () => !!session, get: () => session && { ...session }, all: () => session ? [{ player: caster, ...session, account: { id: 500 }, character: { ...character } }] : [] },
+        characters: { active: () => session ? { ...character } : null },
         groups: {
             effective: async () => { reads++; if (!session) throw new Error("no session"); return groups.map((group) => ({ ...group })); },
             has: async () => false,
@@ -539,11 +539,11 @@ async function policyCacheContract() {
     handlers.get("playerDisconnect")(caster);
     await incendio();
     assert.strictEqual(reads, beforeDisconnect + 1, "a player who leaves is forgotten at once, so nothing is kept for them");
-    session = { playerId: 5 };
+    session = { playerId: 5, sessionId: "second", connectedAt: "same" };
     const beforeReconnect = reads;
     await incendio();
     assert.strictEqual(reads, beforeReconnect + 1, "a player who left and came back is read again");
-    session = { playerId: 5 };
+    session = { playerId: 5, sessionId: "third", connectedAt: "same" };
     await incendio();
     assert.strictEqual(reads, beforeReconnect + 2, "a new session on the same player id is read again");
     session = null;
