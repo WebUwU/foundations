@@ -77,6 +77,23 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Changed
 
+- `hmp-inventory` gives one account as many `startingItems` sets in 24 hours as it may hold characters
+  (`maxCharacters` of `hmp-core`). A character made beyond that starts without them, and the log says so.
+- `hmp-worldstate` no longer sends the account ID of whoever changed an entry to every client with
+  `hmp-worldstate:change`; no client read it. `state.subscribe` handlers and `updatedByAccountId` on the
+  server are as before.
+- `hmp-core` adds `groups.staff(player, rules)`: whether the player holds one of the groups and, with the new
+  `requireVerifiedStaff` (on by default, `HMP_CORE_REQUIRE_VERIFIED_STAFF`), the session's identity is the
+  host's proven account ID, as `hmp-admin` asks with `requireVerifiedIdentity`. The `adminGroups` of
+  `hmp-business`, `hmp-doors`, `hmp-houses`, `hmp-loot`, `hmp-progression`, `hmp-pvp`, `hmp-spells` and
+  `hmp-worldstate`, the `editorGroups` of `hmp-emotes` and the editor group of `hmp-racing` and
+  `hmp-expeditions` are checked with it. A server whose host supplies no account ID sets
+  `requireVerifiedStaff` to `false` to keep staff commands.
+- `hmp-progression` works out a character's level from its stored XP with the game's level table, and adds
+  one talent point for each level from 5 up as the level is reached. A native report now only confirms the
+  snapshot; `progression.setLevel` takes the start of a level from the same table instead of asking the
+  player's game. Stored talent points are kept, and a character whose reported level is already stored is
+  not paid for it again.
 - `hmp-admin` hides the admin's own body with `LocalPlayer.setVisible`, the `1.16` name of
   `setVisibility`, and ends the landing protection on `localLanded` instead of polling the height on a
   host that has it.
@@ -94,12 +111,34 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   online character's whole native inventory at once every 30 seconds, changed or not, and the queued
   writes held up every other resource's queries; it now writes only the characters whose rows changed
   since they were loaded or last saved. A write that fails is made again.
+- `hmp-inventory` no longer reads a native inventory whose revision is the one last saved. Every autosave
+  still read all rows of every online character in one go, and on a full server every other resource waited
+  behind it.
 
 ### Fixed
 
 - `hmp-doors` keeps grant changes with the character that requested them and drops outdated policy
   replies and lock-picking checks when the player disconnects or changes character. A new
   `hmp-core` session ID distinguishes reconnects even when resources receive copies of the session.
+- `hmp-emotes` keeps every favourite a player stars or unstars in quick succession. A change
+  could read the list before the last one was saved, and its save then undid that one.
+- `hmp-emotes` lets an editor rename a server alias when the list already holds `maxAliases`. The rename was
+  refused as a new row, although it frees the old name.
+- `hmp-racing` keeps the HUD closed for a racer who retires with `/race leave`. The next update opened it
+  again, showing **Out** until the race ended. A racer who falls or is disqualified still sees **Out**.
+- `hmp-mysql` moves `mysql2` from 3.23.4 to 3.25.0, which fixes an SQL injection
+  ([GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9)) on a database server that runs with
+  the `NO_BACKSLASH_ESCAPES` SQL mode. Neither MySQL nor MariaDB sets that mode by default.
+- `hmp-inventory` reports a native give, remove or use as done once the host has committed it. The wait for
+  the player's game to confirm the revision no longer turns a committed change into an error; an unconfirmed
+  one is logged as a warning.
+- `hmp-webhooks` sends one spell alert per caster and spell in 30 seconds. Every report of a listed spell
+  went to the destination's queue, which holds 40 messages and drops the oldest, so one caster's repeats
+  could push a Gauntlet or activity result out of it.
+- `hmp-progression` keeps at most 512 Floo flames a game reports for one connection and for one character,
+  well over the flames the game has. `flooFlames.set` is not held to that.
+- `hmp-gauntlet` takes a run's preset only from the presets its config names. A name such as `constructor`
+  now falls back to the default preset, like any other unknown one.
 - The example `hmp-admin` config gives grade 1 staff no-clip, as the built-in default and the README do;
   a server that copied the example never had it. The `hmp-banking` README registers a currency of its own
   instead of `galleons`, which `hmp-banking` owns and refuses, and the `hmp-audio` README no longer lists
