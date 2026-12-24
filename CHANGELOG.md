@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-quidditch` refuses match control when the staff check fails. A database error used to count as
+  "not staff", so with `anyoneWhenNoStaff` any player could run the match while staff were online.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added

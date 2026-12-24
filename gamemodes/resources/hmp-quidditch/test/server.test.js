@@ -147,6 +147,16 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     await flush();
     assert.ok([...objects.values()].some((o) => o.model === SNITCH), "a guest stopped the match while an admin was online");
     assert.match(guest.chats.at(-1), /admin group/);
+    const groups = services["hmp-core"].groups;
+    const has = groups.has;
+    groups.has = async (player, key, grade) => {
+        if ((player.id ?? player) === admin.id) throw new Error("connection lost");
+        return has(player, key, grade);
+    };
+    handlers.get("client:quidditch:manageStart")(guest, { stop: true });
+    await flush();
+    assert.ok([...objects.values()].some((o) => o.model === SNITCH), "a guest stopped the match when the staff check failed");
+    groups.has = has;
     online = [guest];
     handlers.get("client:quidditch:manageStart")(guest, { stop: true });
     await flush();
