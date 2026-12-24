@@ -11,7 +11,7 @@ import type { AdminConfig, AdminRepository, Player } from "../server/internal";
 const { loadConfig } = configModule;
 const { createPermissions } = permissionsModule;
 const { createAdminService } = serviceModule;
-const { createAdminUi, inventoryOptions, inventoryItemField, spellOptions, transmogOptions, weatherOptions, WEATHER_PROFILES } = uiModule;
+const { createAdminUi, inventoryOptions, inventoryItemField, playerOptions, playerPages, spellOptions, transmogOptions, weatherOptions, WEATHER_PROFILES } = uiModule;
 
 test("offers every known weather profile and preserves custom configured values", () => {
     assert.strictEqual(WEATHER_PROFILES.length, 34);
@@ -1015,4 +1015,20 @@ test("refuses an action once the player id belongs to someone else", async () =>
     await adminUi.open(staff);
     assert.deepStrictEqual(bans, [], "the ban reached whoever holds the id now");
     assert.match(notices.at(-1)?.description ?? "", /no longer Shown/);
+});
+
+test("pages the player list so every connected player can be chosen", () => {
+    const summary = (playerId: number) => ({ playerId, nickname: `P${playerId}`, ping: 20, account: { id: playerId }, character: null, principal: { trust: "verified" }, virtualWorld: 0 }) as never;
+    for (const count of [1, 32, 33, 100]) {
+        const players = Array.from({ length: count }, (_, index) => summary(index + 1));
+        const seen: string[] = [];
+        for (let page = 0; page < playerPages(count); page++) {
+            const options = playerOptions(players, page);
+            assert.ok(options.length <= 32, `${count} players, page ${page}: ${options.length} options`);
+            seen.push(...options.filter((option) => option.id.startsWith("player:")).map((option) => option.id));
+        }
+        assert.deepStrictEqual(seen, players.map((_, index) => `player:${index + 1}`), `${count} players`);
+    }
+    assert.strictEqual(playerPages(32), 1);
+    assert.deepStrictEqual(playerOptions([]).map((option) => option.id), ["empty"]);
 });
