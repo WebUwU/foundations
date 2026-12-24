@@ -42,7 +42,7 @@ const resource = createInventoryResource({
     database, repository, registry, inventory, transfers, native, core, events: Events, config, migrations, logger,
     listPlayers: () => PlayerManager.getAll(),
 });
-const startingItems = createStartingItemsGrant(config.startingItems, { inventory, ready: resource.ready, logger });
+const startingItems = createStartingItemsGrant(config.startingItems, { inventory, ready: resource.ready, logger, kitsPerDay: () => core.characters.limit() });
 const actions = Hmp.rateLimit.create<number>({ limit: 6, windowMs: 2000 });
 
 for (const name of ["items", "inventory", "containers", "transfers", "native", "ui", "status"] as const) Exports.register(name, resource[name]);
@@ -56,9 +56,9 @@ Events.on("hmp:character:loaded", (payload: unknown) => {
 });
 Events.on("hmp:character:deleted", (payload: unknown) => startingItems.deleted(payload as CharacterPayload));
 Events.on("hmp:session:ended", (session: unknown) => resource.disconnect((session as HmpCoreSession<Player>).player));
-Events.on("playerInventoryUpdated", (player: unknown, rows: unknown) => {
+Events.on("playerInventoryUpdated", (player: unknown, rows: unknown, revision: unknown) => {
     const updated = player as Player;
-    resource.onNativeUpdated(updated, rows).catch((error: unknown) => logger.warn(`Could not persist native inventory: ${messageOf(error)}`));
+    resource.onNativeUpdated(updated, rows, revision).catch((error: unknown) => logger.warn(`Could not persist native inventory: ${messageOf(error)}`));
     if (updated && resource.ui.isOpen(updated)) resource.ui.refresh(updated).catch((error: unknown) => logger.warn(`Could not refresh inventory: ${messageOf(error)}`));
 });
 Events.on("playerInventoryChanged", (player: unknown) => resource.onNativeChanged(player as Player).catch((error: unknown) => logger.warn(`Could not persist native inventory: ${messageOf(error)}`)));
