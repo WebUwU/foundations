@@ -103,6 +103,7 @@ async function commandFailures() {
         assert.match(message, /lost reply/);
     }
     core.groups.has = async () => false;
+    core.groups.staff = async () => false;
     handlers.get("chatCommand")(admin, "", "progression", ["add", "2"]);
     await new Promise((resolve) => setImmediate(resolve));
     assert.strictEqual(references.length, 0);
