@@ -71,7 +71,7 @@ async function canManage(player) {
     const grade = control.minimumGrade ?? 1;
     const qualifies = async (p) => {
         try { return await Core.groups.has(p, group, grade); }
-        catch (_) { return null; }
+        catch (error) { return error?.code === "HMP_CORE_SESSION_MISSING" ? false : null; }
     };
     const own = await qualifies(player);
     if (own) return true;
