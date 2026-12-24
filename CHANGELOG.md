@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-banking`, `hmp-shops` and `hmp-business` try their start again after it failed once, for example
+  on a lost database connection. Before, every later call failed until the resource was restarted, and
+  a bank organization registered during the failed start stayed without an account.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added
