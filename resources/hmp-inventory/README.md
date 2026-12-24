@@ -43,7 +43,9 @@ Players can open the bundled UI with `/inventory` or `/hmpinv`. A future input/w
 
 ## Starting items
 
-`startingItems` is granted once per character, the first time it loads after being created.
+`startingItems` is granted once per character, the first time it loads after being created. One account
+is given as many sets in 24 hours as it may hold characters (`maxCharacters` of `hmp-core`); a character
+made beyond that starts without them.
 Existing characters are never touched, so adding an entry later does not hand it out
 retroactively. Each entry is a bare item name or an object:
 
@@ -198,9 +200,10 @@ authoritative native update—including accepted potion consumption—is queued 
 each changed client report, because the host adopts gear changed in the game's own menus (what is
 worn, the Equipment menu look, the hood, a per-item identify) without an update event. Saves for a
 character run in order, and a burst collapses to its newest rows. `autoSaveMs` also saves every
-active character on a timer, skipping one whose rows are what was last loaded or saved. If a
-character's snapshot fails to load, nothing is saved for that player until a later load succeeds, so
-the rows still live never overwrite it. Custom rows are already character-scoped.
+active character on a timer, skipping one whose rows are what was last loaded or saved; at the
+revision last saved the rows are not even read. If a character's snapshot fails to load, nothing is
+saved for that player until a later load succeeds, so the rows still live never overwrite it. Custom
+rows are already character-scoped.
 
 This gives each HMP character an independent inventory today. When MafiaHub supplies server-validatable identities later, the account linkage in `hmp-core` can become verified without changing inventory ownership.
 
