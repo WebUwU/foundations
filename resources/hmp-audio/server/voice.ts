@@ -55,6 +55,7 @@ export function createVoiceVolumeStore(options: VoiceVolumeStoreOptions) {
         if (volume === undefined || !store) return;
         lastWrite.set(accountId, options.now());
         store.set(accountId, volume).catch((error: unknown) => {
+            if (!pending.has(accountId) && known.get(accountId) === volume) known.delete(accountId);
             options.warn(`Could not save a voice volume: ${error instanceof Error ? error.message : String(error)}`);
         });
     }

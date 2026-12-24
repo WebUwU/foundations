@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-audio` writes a voice volume again when its last write failed. Before, it counted the failed
+  value as saved, so setting the same volume again in that session was never written.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added
