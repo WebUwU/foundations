@@ -7,8 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
-- `hmp-audio` writes a voice volume again when its last write failed. Before, it counted the failed
-  value as saved, so setting the same volume again in that session was never written.
+- `hmp-audio` keeps the selected voice volume after a failed save and retries it on the next change
+  or when the resource stops, even if the player never touches the slider again.
 
 ## [0.14.0] - 2026-12-24
 

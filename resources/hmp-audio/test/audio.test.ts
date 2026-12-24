@@ -244,6 +244,12 @@ async function failedVoiceVolume(): Promise<void> {
     await new Promise((resolve) => setImmediate(resolve));
     assert.strictEqual(store.save(7, 1.5), true);
     assert.deepStrictEqual(writes, [1.5, 1.5], "the same volume is written again once the first write failed");
+    fail = true;
+    store.save(7, 0.75);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(await store.read(7), 0.75, "a reload keeps the unsaved value");
+    assert.strictEqual(store.flush(), 1, "stop retries a failed write without another slider change");
+    assert.deepStrictEqual(writes, [1.5, 1.5, 0.75, 0.75]);
 }
 
 run();
