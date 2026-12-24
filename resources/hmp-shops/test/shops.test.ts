@@ -284,3 +284,15 @@ test("retries a start that failed once", async () => {
     await assert.rejects(state.service.start(), /connection lost/);
     await state.service.start();
 });
+
+test("a shop registered during a failed start can sell after recovery", async () => {
+    const state = setup();
+    failMigrateOnce(state.repository);
+    const starting = state.service.start();
+    state.service.shops.register(shop());
+    await assert.rejects(starting, /connection lost/);
+    await state.service.start();
+    const transaction = await state.service.transactions.buy(state.player, "potions", "potion", 2, { reference: "buy-after-retry" });
+    assert.strictEqual(transaction.status, "completed");
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 3);
+});
