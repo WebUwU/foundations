@@ -12,7 +12,7 @@ const database = {
 };
 const core = {
     accounts: { getByPlayer: () => ({ id: 1 }) },
-    groups: { has: async () => true },
+    groups: { has: async () => true, staff: async () => true },
     metadata: { getAccount: async () => [], setAccount: async (_id, _key, value) => value },
 };
 global.Exports = { register: (name, value) => serverExports.set(name, value) };
@@ -123,6 +123,12 @@ const emotePreview = global.LocalPlayer.emotePreview;
 global.LocalPlayer.emotePreview = (options) => { previews.push(options); return emotePreview(options); };
 clientHandlers.get("hmp-emotes:close")("{}");
 assert.deepStrictEqual(previews, [{ show: false }], "a menu the server closed left its preview figure standing");
+previews.length = 0;
+clientHandlers.get("hmp-emotes:open")();
+webHandlers.get("place")(JSON.stringify({ path: "Emote_Wave" }));
+clientHandlers.get("hmp-emotes:close")("{}");
+assert.ok(!previews.some((options) => options.show === false), "the server's reply to Place hid the figure being placed");
+shortcuts.find((definition) => definition.id === "place-cancel").handler("escape", "down");
 global.LocalPlayer.emotePreview = emotePreview;
 assert.strictEqual(menuKey.when(), true);
 menuKey.handler("o", "down");

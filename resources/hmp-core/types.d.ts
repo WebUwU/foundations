@@ -43,6 +43,8 @@ export interface HmpCoreSession<P extends HmpCorePlayer = HmpCorePlayer> {
     account: HmpCoreAccount;
     principal: HmpCorePrincipal;
     character: HmpCoreCharacter | null;
+    /** Stable across resource copies, new on reconnect. Absent on older cores. */
+    readonly sessionId?: string;
     connectedAt: string;
 }
 
@@ -104,6 +106,8 @@ export interface HmpCoreGroupsApi<P extends HmpCorePlayer = HmpCorePlayer> {
     listCharacter(characterId: number): Promise<HmpCoreGroup[]>;
     effective(player: P | number): Promise<HmpCoreGroup[]>;
     has(player: P | number, key: string, minimumGrade?: number): Promise<boolean>;
+    /** Whether the player holds any of the groups and the host proved their account. Use it for rights over other players. */
+    staff(player: P | number, rules: ReadonlyArray<{ key: string; minimumGrade?: number }>): Promise<boolean>;
     setAccount(accountId: number, key: string, grade: number, metadata?: Record<string, unknown>): Promise<HmpCoreGroup>;
     setCharacter(characterId: number, key: string, grade: number, metadata?: Record<string, unknown>): Promise<HmpCoreGroup>;
     removeAccount(accountId: number, key: string): Promise<boolean>;
