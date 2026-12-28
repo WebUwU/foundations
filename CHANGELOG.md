@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Added
+
+- `hmp-core` `accounts.getByIdentity(provider, subject)` finds the account an identity is linked to
+  without a session, such as a player's in `playerConnecting`.
+
 ### Fixed
 
 - `hmp-characters` checks the saved player ID after a creation timeout so the session lookup
