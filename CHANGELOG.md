@@ -15,6 +15,7 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   unless `pending-connections` in `server.json` says otherwise.
 - `hmp-core` `accounts.getByIdentity(provider, subject)` finds the account an identity is linked to
   without a session, such as a player's in `playerConnecting`.
+- `hmp-webhooks` can post what staff change in the join queue (`routes.queue`, off by default).
 
 ### Fixed
 

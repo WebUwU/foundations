@@ -116,7 +116,7 @@ lines without the slash. An account is a host account ID, or `#3` for whoever is
 ```
 
 `remove` is no ban: the player may join again, at the end of the line. Every change is logged with who made it and
-raised as `hmp:queue:admin`.
+raised as `hmp:queue:admin`, which `hmp-webhooks` can post (`routes.queue`).
 
 Changes made with commands last until the resource stops.
 
