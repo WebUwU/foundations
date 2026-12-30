@@ -9,9 +9,19 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-core` `accounts.getByIdentity(provider, subject)` finds the account an identity is linked to
   without a session, such as a player's in `playerConnecting`.
+### Changed
+
+- `hmp-admin` tells the server which players may use no-clip, on an ArcaneMP newer
+  than `1.20.1` (`AntiCheat.grantClaims`). Older servers are not told and work as before.
 
 ### Fixed
 
+- `hmp-quidditch` clears a disconnecting player's stun and fumble state and lets the celebration
+  finish and report final results to `hmp-activities` when everyone disconnects.
+- `hmp-quidditch` limits Quaffle pickup refusal after a bludger hit to the knock window rather than
+  the full hit immunity, and the interaction wheel no longer offers a pickup the server will refuse.
+  Leaving via the wheel also drops the Quaffle when the leaver carries it, clears their knock,
+  fumble and HUD state, and ends an emptied pitch unless results are already on screen.
 - `hmp-characters` checks the saved player ID after a creation timeout so the session lookup
   still works on hosts that reject reads from departed players.
 - `hmp-spawn` skips ended sessions during autosave and logs failures on hosts that reject reads
